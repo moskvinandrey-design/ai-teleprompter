@@ -1,0 +1,726 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="mobile-web-app-capable" content="yes" />
+  <title>AI Teleprompter</title>
+  <style>
+    :root {
+      --bg: #000000;
+      --fg: #ffffff;
+      --guide: #d92b2b;
+      --bar-bg: #0d0d0d;
+      --border: #2a2a2a;
+      --accent: #3b82f6;
+      --font-size: 44px;
+      --line-height: 1.32;
+    }
+
+    * {
+      box-sizing: border-box;
+      -webkit-tap-highlight-color: transparent;
+    }
+
+    html, body {
+      margin: 0;
+      padding: 0;
+      width: 100%;
+      height: 100%;
+      background: var(--bg);
+      color: var(--fg);
+      font-family: Georgia, "Times New Roman", serif;
+      overflow: hidden;
+      user-select: none;
+    }
+
+    .app {
+      display: flex;
+      flex-direction: column;
+      width: 100%;
+      height: 100%;
+    }
+
+    /* Main teleprompter viewport */
+    .stage {
+      position: relative;
+      flex: 1;
+      overflow: hidden;
+      background: var(--bg);
+    }
+
+    /* Red horizontal reading guide line */
+    .guide-line {
+      position: absolute;
+      left: 0;
+      right: 0;
+      top: 50%;
+      height: 2px;
+      background: var(--guide);
+      opacity: 0.85;
+      pointer-events: none;
+      z-index: 5;
+    }
+
+    /* Mirror modes */
+    .mirror-y {
+      transform: scaleY(-1);
+    }
+    .mirror-x {
+      transform: scaleX(-1);
+    }
+    .mirror-xy {
+      transform: scale(-1, -1);
+    }
+    .mirror-none {
+      transform: none;
+    }
+
+    .scroll-box {
+      width: 100%;
+      height: 100%;
+      overflow-y: auto;
+      scroll-behavior: smooth;
+      padding: 22vh 6vw 28vh 6vw;
+      scrollbar-width: none;
+    }
+    .scroll-box::-webkit-scrollbar {
+      display: none;
+    }
+
+    .prompt-text {
+      font-size: var(--font-size);
+      line-height: var(--line-height);
+      color: var(--fg);
+      white-space: pre-wrap;
+      word-break: break-word;
+      margin: 0;
+    }
+
+    /* Live transcript / status pill (unmirrored or mirrored depending on container; keep outside mirror for quick glance) */
+    .status-overlay {
+      position: absolute;
+      top: 10px;
+      left: 14px;
+      right: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      pointer-events: none;
+      z-index: 10;
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+    }
+
+    .badge {
+      background: rgba(20, 20, 20, 0.85);
+      border: 1px solid #333;
+      color: #ddd;
+      padding: 4px 10px;
+      border-radius: 999px;
+      max-width: 70%;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+    }
+    .badge.listening {
+      border-color: #ef4444;
+      color: #fca5a5;
+    }
+    .badge.thinking {
+      border-color: #3b82f6;
+      color: #93c5fd;
+    }
+
+    /* Bottom control bar (not mirrored, matching reference app) */
+    .toolbar {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding: 8px 14px;
+      background: var(--bar-bg);
+      border-top: 1px solid var(--border);
+      font-family: system-ui, -apple-system, sans-serif;
+      font-size: 13px;
+      z-index: 20;
+    }
+
+    .toolbar-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+
+    button {
+      background: #1c1c1c;
+      color: #f3f4f6;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 7px 11px;
+      font-size: 13px;
+      cursor: pointer;
+    }
+    button:active {
+      background: #2e2e2e;
+    }
+    button.primary {
+      background: #1d4ed8;
+      border-color: #2563eb;
+    }
+    button.recording {
+      background: #b91c1c;
+      border-color: #ef4444;
+    }
+
+    /* Settings modal */
+    .modal-backdrop {
+      position: fixed;
+      inset: 0;
+      background: rgba(0, 0, 0, 0.85);
+      display: none;
+      align-items: center;
+      justify-content: center;
+      z-index: 50;
+      padding: 16px;
+      font-family: system-ui, -apple-system, sans-serif;
+    }
+    .modal-backdrop.open {
+      display: flex;
+    }
+
+    .modal {
+      width: 100%;
+      max-width: 560px;
+      max-height: 90vh;
+      overflow-y: auto;
+      background: #141414;
+      border: 1px solid #333;
+      border-radius: 12px;
+      padding: 16px;
+      color: #f3f4f6;
+    }
+
+    .modal h2 {
+      margin: 0 0 12px 0;
+      font-size: 18px;
+    }
+
+    .field {
+      margin-bottom: 12px;
+    }
+    .field label {
+      display: block;
+      font-size: 12px;
+      color: #9ca3af;
+      margin-bottom: 4px;
+    }
+    .field input, .field select, .field textarea {
+      width: 100%;
+      background: #0a0a0a;
+      color: #f3f4f6;
+      border: 1px solid #333;
+      border-radius: 8px;
+      padding: 8px 10px;
+      font-size: 14px;
+      font-family: inherit;
+    }
+    .field textarea {
+      min-height: 90px;
+      resize: vertical;
+    }
+
+    .key-row {
+      display: grid;
+      grid-template-columns: 1fr auto auto;
+      gap: 8px;
+      align-items: center;
+      margin-bottom: 8px;
+    }
+    .key-pill {
+      background: #0a0a0a;
+      border: 1px solid #333;
+      padding: 6px 10px;
+      border-radius: 6px;
+      font-family: monospace;
+      font-size: 13px;
+      color: #93c5fd;
+    }
+    .hint {
+      font-size: 12px;
+      color: #9ca3af;
+      line-height: 1.4;
+    }
+  </style>
+</head>
+<body>
+  <div class="app">
+    <div class="stage" id="stage">
+      <div class="guide-line" id="guideLine"></div>
+
+      <div class="status-overlay">
+        <div class="badge" id="statusBadge">Ready</div>
+        <div class="badge" id="transcriptBadge">Heard: —</div>
+      </div>
+
+      <div class="scroll-box mirror-y" id="scrollBox">
+        <p class="prompt-text" id="promptText">Hi! My name is Andrey Moskvin.
+I am ready for the interview.
+Press Button 1 to listen.</p>
+      </div>
+    </div>
+
+    <div class="toolbar">
+      <div class="toolbar-group">
+        <button id="btnListen">1. Listen</button>
+        <button id="btnSend" class="primary">2. Send</button>
+        <button id="btnScroll">3. Scroll ↓</button>
+        <button id="btnTop">Top</button>
+      </div>
+
+      <div class="toolbar-group">
+        <button id="btnMirror">Mirror: Y</button>
+        <button id="btnFullscreen">Full</button>
+        <button id="btnSettings">Settings</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Settings & Bluetooth Remote Calibration -->
+  <div class="modal-backdrop" id="settingsModal">
+    <div class="modal">
+      <h2>Settings &amp; Bluetooth Remote</h2>
+
+      <div class="field">
+        <label>Gemini API Key (free at aistudio.google.com)</label>
+        <input type="password" id="apiKeyInput" placeholder="AIza..." />
+      </div>
+
+      <div class="field">
+        <label>Gemini Model</label>
+        <select id="modelSelect">
+          <option value="gemini-2.5-flash">gemini-2.5-flash (recommended, fast)</option>
+          <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (fastest)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Voice Input Mode</label>
+        <select id="voiceModeSelect">
+          <option value="audio">Audio recording -> Gemini (works on Android &amp; iOS)</option>
+          <option value="speech">Browser SpeechRecognition (Chrome Android, instant text)</option>
+        </select>
+      </div>
+
+      <div class="field">
+        <label>Font Size (px): <span id="fontSizeVal">44</span></label>
+        <input type="range" id="fontSizeRange" min="26" max="80" value="44" />
+      </div>
+
+      <div class="field">
+        <label>System Prompt (Your Profile &amp; A1 Style)</label>
+        <textarea id="systemPromptInput"></textarea>
+      </div>
+
+      <div class="field">
+        <label>Bluetooth Remote Key Mapping (click "Bind", then press remote button)</label>
+        <div class="key-row">
+          <span>1. Toggle Listen / Record</span>
+          <span class="key-pill" id="keyListenDisplay">ArrowUp</span>
+          <button type="button" data-bind="listen">Bind</button>
+        </div>
+        <div class="key-row">
+          <span>2. Send to AI</span>
+          <span class="key-pill" id="keySendDisplay">Enter</span>
+          <button type="button" data-bind="send">Bind</button>
+        </div>
+        <div class="key-row">
+          <span>3. Scroll Text</span>
+          <span class="key-pill" id="keyScrollDisplay">ArrowDown</span>
+          <button type="button" data-bind="scroll">Bind</button>
+        </div>
+        <div class="hint" id="lastKeyHint">Last key pressed: —</div>
+      </div>
+
+      <div style="display:flex; justify-content:flex-end; gap:8px; margin-top:14px;">
+        <button id="btnCloseSettings">Save &amp; Close</button>
+      </div>
+    </div>
+  </div>
+
+  <script>
+    const DEFAULT_SYSTEM_PROMPT = `You are helping Andrey Moskvin answer live job interview questions in English.
+Rules:
+- Reply ONLY with the spoken answer in first person ("I..."). No intro, no notes.
+- Use very simple English (A1 level): short sentences, easy everyday words.
+- Keep it short and to the point (2 to 4 short sentences).
+Andrey's real background:
+- Over 2 years of video editing experience (short film for a theater studio, educational show, YouTube channels, Reels for local businesses in Serbia).
+- Last 1 year: creating AI video ads for brands.
+- Tools: DaVinci Resolve, After Effects, Kling, Runway, HeyGen, Seedance, Google Flow, Nano Banana, GPT Image.
+- Looking for stable, long-term work in a good team.`;
+
+    const els = {
+      scrollBox: document.getElementById("scrollBox"),
+      promptText: document.getElementById("promptText"),
+      statusBadge: document.getElementById("statusBadge"),
+      transcriptBadge: document.getElementById("transcriptBadge"),
+      btnListen: document.getElementById("btnListen"),
+      btnSend: document.getElementById("btnSend"),
+      btnScroll: document.getElementById("btnScroll"),
+      btnTop: document.getElementById("btnTop"),
+      btnMirror: document.getElementById("btnMirror"),
+      btnFullscreen: document.getElementById("btnFullscreen"),
+      btnSettings: document.getElementById("btnSettings"),
+      settingsModal: document.getElementById("settingsModal"),
+      btnCloseSettings: document.getElementById("btnCloseSettings"),
+      apiKeyInput: document.getElementById("apiKeyInput"),
+      modelSelect: document.getElementById("modelSelect"),
+      voiceModeSelect: document.getElementById("voiceModeSelect"),
+      fontSizeRange: document.getElementById("fontSizeRange"),
+      fontSizeVal: document.getElementById("fontSizeVal"),
+      systemPromptInput: document.getElementById("systemPromptInput"),
+      keyListenDisplay: document.getElementById("keyListenDisplay"),
+      keySendDisplay: document.getElementById("keySendDisplay"),
+      keyScrollDisplay: document.getElementById("keyScrollDisplay"),
+      lastKeyHint: document.getElementById("lastKeyHint")
+    };
+
+    const MIRROR_MODES = [
+      { id: "mirror-y", label: "Mirror: Y" },
+      { id: "mirror-x", label: "Mirror: X" },
+      { id: "mirror-xy", label: "Mirror: XY" },
+      { id: "mirror-none", label: "Mirror: Off" }
+    ];
+
+    const state = {
+      mirrorIdx: Number(localStorage.getItem("tp_mirror_idx") || 0),
+      apiKey: localStorage.getItem("tp_api_key") || "",
+      model: localStorage.getItem("tp_model") || "gemini-2.5-flash",
+      voiceMode: localStorage.getItem("tp_voice_mode") || "audio",
+      fontSize: Number(localStorage.getItem("tp_font_size") || 44),
+      systemPrompt: localStorage.getItem("tp_system_prompt") || DEFAULT_SYSTEM_PROMPT,
+      keys: JSON.parse(localStorage.getItem("tp_keys") || '{"listen":"ArrowUp","send":"Enter","scroll":"ArrowDown"}'),
+      listening: false,
+      bindingTarget: null,
+      transcript: "",
+      recognition: null,
+      mediaRecorder: null,
+      audioChunks: [],
+      audioStream: null,
+      history: []
+    };
+
+    function applySettingsToUI() {
+      document.documentElement.style.setProperty("--font-size", state.fontSize + "px");
+      els.fontSizeRange.value = state.fontSize;
+      els.fontSizeVal.textContent = state.fontSize;
+      els.apiKeyInput.value = state.apiKey;
+      els.modelSelect.value = state.model;
+      els.voiceModeSelect.value = state.voiceMode;
+      els.systemPromptInput.value = state.systemPrompt;
+      els.keyListenDisplay.textContent = state.keys.listen;
+      els.keySendDisplay.textContent = state.keys.send;
+      els.keyScrollDisplay.textContent = state.keys.scroll;
+
+      MIRROR_MODES.forEach(m => els.scrollBox.classList.remove(m.id));
+      const mode = MIRROR_MODES[state.mirrorIdx % MIRROR_MODES.length];
+      els.scrollBox.classList.add(mode.id);
+      els.btnMirror.textContent = mode.label;
+    }
+
+    function setStatus(text, type = "") {
+      els.statusBadge.textContent = text;
+      els.statusBadge.className = "badge" + (type ? " " + type : "");
+    }
+
+    function showAnswer(text) {
+      els.promptText.textContent = text;
+      els.scrollBox.scrollTop = 0;
+    }
+
+    function scrollStep() {
+      const step = Math.max(80, Math.round(state.fontSize * 2.2));
+      els.scrollBox.scrollBy({ top: step, behavior: "smooth" });
+    }
+
+    // --- Voice Input: SpeechRecognition ---
+    function startSpeechRecognition() {
+      const SR = window.SpeechRecognition || window.webkitSpeechRecognition;
+      if (!SR) {
+        setStatus("No SpeechRecognition; switch to Audio mode");
+        return;
+      }
+      state.transcript = "";
+      els.transcriptBadge.textContent = "Heard: listening...";
+      const rec = new SR();
+      rec.lang = "en-US";
+      rec.interimResults = true;
+      rec.continuous = true;
+
+      rec.onresult = (e) => {
+        let finalTxt = "";
+        let interimTxt = "";
+        for (let i = 0; i < e.results.length; i++) {
+          const r = e.results[i];
+          if (r.isFinal) finalTxt += r[0].transcript + " ";
+          else interimTxt += r[0].transcript;
+        }
+        state.transcript = (finalTxt + interimTxt).trim();
+        els.transcriptBadge.textContent = "Heard: " + (state.transcript || "...");
+      };
+
+      rec.onerror = (e) => {
+        setStatus("Speech err: " + e.error);
+      };
+
+      rec.onend = () => {
+        if (state.listening) {
+          try { rec.start(); } catch (_) {}
+        }
+      };
+
+      state.recognition = rec;
+      state.listening = true;
+      els.btnListen.classList.add("recording");
+      els.btnListen.textContent = "1. Stop";
+      setStatus("Listening...", "listening");
+      rec.start();
+    }
+
+    function stopSpeechRecognition() {
+      state.listening = false;
+      if (state.recognition) {
+        try { state.recognition.stop(); } catch (_) {}
+        state.recognition = null;
+      }
+      els.btnListen.classList.remove("recording");
+      els.btnListen.textContent = "1. Listen";
+      setStatus("Ready");
+    }
+
+    // --- Voice Input: Audio Recording for Gemini ---
+    async function startAudioRecording() {
+      try {
+        if (!state.audioStream) {
+          state.audioStream = await navigator.mediaDevices.getUserMedia({ audio: true });
+        }
+        state.audioChunks = [];
+        const mr = new MediaRecorder(state.audioStream);
+        mr.ondataavailable = (e) => {
+          if (e.data && e.data.size > 0) state.audioChunks.push(e.data);
+        };
+        state.mediaRecorder = mr;
+        mr.start();
+        state.listening = true;
+        els.btnListen.classList.add("recording");
+        els.btnListen.textContent = "1. Stop";
+        els.transcriptBadge.textContent = "Recording audio...";
+        setStatus("Recording...", "listening");
+      } catch (err) {
+        setStatus("Mic blocked (needs HTTPS): " + err.message);
+      }
+    }
+
+    function stopAudioRecording() {
+      return new Promise((resolve) => {
+        if (!state.mediaRecorder || state.mediaRecorder.state === "inactive") {
+          state.listening = false;
+          resolve(null);
+          return;
+        }
+        const mr = state.mediaRecorder;
+        mr.onstop = () => {
+          const mime = mr.mimeType || "audio/webm";
+          const blob = new Blob(state.audioChunks, { type: mime });
+          state.listening = false;
+          els.btnListen.classList.remove("recording");
+          els.btnListen.textContent = "1. Listen";
+          resolve({ blob, mime });
+        };
+        mr.stop();
+      });
+    }
+
+    function blobToBase64(blob) {
+      return new Promise((resolve, reject) => {
+        const reader = new FileReader();
+        reader.onloadend = () => resolve(reader.result.split(",")[1]);
+        reader.onerror = reject;
+        reader.readAsDataURL(blob);
+      });
+    }
+
+    async function toggleListen() {
+      if (state.listening) {
+        if (state.voiceMode === "speech") stopSpeechRecognition();
+        else {
+          await stopAudioRecording();
+          setStatus("Audio ready. Press 2 to send.");
+        }
+      } else {
+        if (state.voiceMode === "speech") startSpeechRecognition();
+        else await startAudioRecording();
+      }
+    }
+
+    async function sendToAI() {
+      if (!state.apiKey) {
+        setStatus("Add Gemini API Key in Settings");
+        els.settingsModal.classList.add("open");
+        return;
+      }
+
+      let parts = [];
+
+      if (state.voiceMode === "audio") {
+        let recorded = null;
+        if (state.listening) {
+          recorded = await stopAudioRecording();
+        } else if (state.audioChunks.length > 0) {
+          const mime = (state.mediaRecorder && state.mediaRecorder.mimeType) || "audio/webm";
+          recorded = { blob: new Blob(state.audioChunks, { type: mime }), mime };
+        }
+        if (!recorded || recorded.blob.size < 500) {
+          setStatus("Press 1 to record question first");
+          return;
+        }
+        const b64 = await blobToBase64(recorded.blob);
+        state.audioChunks = [];
+        parts = [
+          { text: "Listen to the interviewer's question in this audio and reply as Andrey in simple A1 English (2-4 short sentences)." },
+          { inline_data: { mime_type: recorded.mime.split(";")[0], data: b64 } }
+        ];
+      } else {
+        if (state.listening) stopSpeechRecognition();
+        const q = state.transcript.trim();
+        if (!q) {
+          setStatus("Nothing heard. Press 1 first.");
+          return;
+        }
+        parts = [{ text: "Interviewer question: " + q }];
+      }
+
+      setStatus("Thinking...", "thinking");
+      try {
+        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(state.model)}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
+        const body = {
+          system_instruction: { parts: [{ text: state.systemPrompt }] },
+          contents: [{ role: "user", parts }],
+          generationConfig: { temperature: 0.4, maxOutputTokens: 180 }
+        };
+
+        const res = await fetch(url, {
+          method: "POST",
+          headers: { "Content-Type": "application/json" },
+          body: JSON.stringify(body)
+        });
+        const data = await res.json();
+        if (!res.ok) {
+          throw new Error((data.error && data.error.message) || res.statusText);
+        }
+        const reply = (data.candidates?.[0]?.content?.parts || [])
+          .map(p => p.text || "")
+          .join(" ")
+          .trim();
+
+        showAnswer(reply || "(Empty response)");
+        setStatus("Done");
+      } catch (err) {
+        setStatus("API Error: " + err.message);
+      }
+    }
+
+    // --- Event Listeners ---
+    els.btnListen.addEventListener("click", toggleListen);
+    els.btnSend.addEventListener("click", sendToAI);
+    els.btnScroll.addEventListener("click", scrollStep);
+    els.btnTop.addEventListener("click", () => { els.scrollBox.scrollTop = 0; });
+
+    els.btnMirror.addEventListener("click", () => {
+      state.mirrorIdx = (state.mirrorIdx + 1) % MIRROR_MODES.length;
+      localStorage.setItem("tp_mirror_idx", String(state.mirrorIdx));
+      applySettingsToUI();
+    });
+
+    els.btnFullscreen.addEventListener("click", () => {
+      if (!document.fullscreenElement) {
+        document.documentElement.requestFullscreen?.().catch(() => {});
+      } else {
+        document.exitFullscreen?.().catch(() => {});
+      }
+    });
+
+    els.btnSettings.addEventListener("click", () => {
+      els.settingsModal.classList.add("open");
+    });
+
+    els.btnCloseSettings.addEventListener("click", () => {
+      state.apiKey = els.apiKeyInput.value.trim();
+      state.model = els.modelSelect.value;
+      state.voiceMode = els.voiceModeSelect.value;
+      state.fontSize = Number(els.fontSizeRange.value);
+      state.systemPrompt = els.systemPromptInput.value.trim() || DEFAULT_SYSTEM_PROMPT;
+      state.bindingTarget = null;
+
+      localStorage.setItem("tp_api_key", state.apiKey);
+      localStorage.setItem("tp_model", state.model);
+      localStorage.setItem("tp_voice_mode", state.voiceMode);
+      localStorage.setItem("tp_font_size", String(state.fontSize));
+      localStorage.setItem("tp_system_prompt", state.systemPrompt);
+      localStorage.setItem("tp_keys", JSON.stringify(state.keys));
+
+      applySettingsToUI();
+      els.settingsModal.classList.remove("open");
+    });
+
+    els.fontSizeRange.addEventListener("input", () => {
+      els.fontSizeVal.textContent = els.fontSizeRange.value;
+      document.documentElement.style.setProperty("--font-size", els.fontSizeRange.value + "px");
+    });
+
+    document.querySelectorAll("[data-bind]").forEach(btn => {
+      btn.addEventListener("click", () => {
+        state.bindingTarget = btn.getAttribute("data-bind");
+        els.lastKeyHint.textContent = "Press remote button now for: " + state.bindingTarget + "...";
+      });
+    });
+
+    // Global key handler for Bluetooth remote
+    window.addEventListener("keydown", (e) => {
+      // Ignore keys when typing in inputs/textarea
+      const tag = (e.target && e.target.tagName) || "";
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      const keyName = e.key || e.code;
+      els.lastKeyHint.textContent = `Last key pressed: "${keyName}" (code: ${e.code})`;
+
+      if (state.bindingTarget) {
+        e.preventDefault();
+        state.keys[state.bindingTarget] = keyName;
+        state.bindingTarget = null;
+        localStorage.setItem("tp_keys", JSON.stringify(state.keys));
+        applySettingsToUI();
+        return;
+      }
+
+      if (els.settingsModal.classList.contains("open")) return;
+
+      if (keyName === state.keys.listen) {
+        e.preventDefault();
+        toggleListen();
+      } else if (keyName === state.keys.send) {
+        e.preventDefault();
+        sendToAI();
+      } else if (keyName === state.keys.scroll) {
+        e.preventDefault();
+        scrollStep();
+      }
+    });
+
+    applySettingsToUI();
+  </script>
+</body>
+</html>
