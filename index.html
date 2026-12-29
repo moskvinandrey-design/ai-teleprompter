@@ -14,7 +14,7 @@
       --bar-bg: #0d0d0d;
       --border: #2a2a2a;
       --accent: #3b82f6;
-      --font-size: 44px;
+      --font-size: 34px;
       --line-height: 1.32;
     }
 
@@ -82,7 +82,7 @@
       height: 100%;
       overflow-y: auto;
       scroll-behavior: smooth;
-      padding: 22vh 6vw 28vh 6vw;
+      padding: 14vh 6vw 18vh 6vw;
       scrollbar-width: none;
     }
     .scroll-box::-webkit-scrollbar {
@@ -300,10 +300,13 @@ Press Button 1 to listen.</p>
 
       <div class="field">
         <label>Gemini Model</label>
-        <select id="modelSelect">
-          <option value="gemini-2.5-flash">gemini-2.5-flash (recommended, fast)</option>
-          <option value="gemini-2.5-flash-lite">gemini-2.5-flash-lite (fastest)</option>
-        </select>
+        <div style="display:flex; gap:8px;">
+          <select id="modelSelect">
+            <option value="gemini-flash-latest">gemini-flash-latest (recommended, auto-latest)</option>
+            <option value="gemini-3.8-flash">gemini-3.8-flash</option>
+          </select>
+          <button type="button" id="btnLoadModels" style="white-space:nowrap;">Load list</button>
+        </div>
       </div>
 
       <div class="field">
@@ -315,8 +318,8 @@ Press Button 1 to listen.</p>
       </div>
 
       <div class="field">
-        <label>Font Size (px): <span id="fontSizeVal">44</span></label>
-        <input type="range" id="fontSizeRange" min="26" max="80" value="44" />
+        <label>Font Size (px): <span id="fontSizeVal">34</span></label>
+        <input type="range" id="fontSizeRange" min="20" max="72" value="34" />
       </div>
 
       <div class="field">
@@ -378,6 +381,7 @@ Andrey's real background:
       btnCloseSettings: document.getElementById("btnCloseSettings"),
       apiKeyInput: document.getElementById("apiKeyInput"),
       modelSelect: document.getElementById("modelSelect"),
+      btnLoadModels: document.getElementById("btnLoadModels"),
       voiceModeSelect: document.getElementById("voiceModeSelect"),
       fontSizeRange: document.getElementById("fontSizeRange"),
       fontSizeVal: document.getElementById("fontSizeVal"),
@@ -395,12 +399,15 @@ Andrey's real background:
       { id: "mirror-none", label: "Mirror: Off" }
     ];
 
+    const savedModel = localStorage.getItem("tp_model");
+    const migratedModel = (!savedModel || savedModel.startsWith("gemini-2.5-")) ? "gemini-flash-latest" : savedModel;
+
     const state = {
       mirrorIdx: Number(localStorage.getItem("tp_mirror_idx") || 0),
       apiKey: localStorage.getItem("tp_api_key") || "",
-      model: localStorage.getItem("tp_model") || "gemini-2.5-flash",
+      model: migratedModel,
       voiceMode: localStorage.getItem("tp_voice_mode") || "audio",
-      fontSize: Number(localStorage.getItem("tp_font_size") || 44),
+      fontSize: Number(localStorage.getItem("tp_font_size") || 34),
       systemPrompt: localStorage.getItem("tp_system_prompt") || DEFAULT_SYSTEM_PROMPT,
       keys: JSON.parse(localStorage.getItem("tp_keys") || '{"listen":"ArrowUp","send":"Enter","scroll":"ArrowDown"}'),
       listening: false,
@@ -418,6 +425,12 @@ Andrey's real background:
       els.fontSizeRange.value = state.fontSize;
       els.fontSizeVal.textContent = state.fontSize;
       els.apiKeyInput.value = state.apiKey;
+      if (![...els.modelSelect.options].some(o => o.value === state.model)) {
+        const opt = document.createElement("option");
+        opt.value = state.model;
+        opt.textContent = state.model;
+        els.modelSelect.appendChild(opt);
+      }
       els.modelSelect.value = state.model;
       els.voiceModeSelect.value = state.voiceMode;
       els.systemPromptInput.value = state.systemPrompt;
@@ -655,6 +668,46 @@ Andrey's real background:
 
     els.btnSettings.addEventListener("click", () => {
       els.settingsModal.classList.add("open");
+    });
+
+    els.btnLoadModels.addEventListener("click", async () => {
+      const key = els.apiKeyInput.value.trim() || state.apiKey;
+      if (!key) {
+        setStatus("Enter API Key first");
+        return;
+      }
+      els.btnLoadModels.textContent = "...";
+      try {
+        const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models?key=${encodeURIComponent(key)}`);
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error?.message || res.statusText);
+        const models = (data.models || [])
+          .filter(m => (m.supportedGenerationMethods || []).includes("generateContent"))
+          .map(m => m.name.replace(/^models\//, ""))
+          .filter(name => name.includes("gemini"));
+        if (models.length) {
+          const prev = els.modelSelect.value;
+          els.modelSelect.innerHTML = "";
+          const defOpt = document.createElement("option");
+          defOpt.value = "gemini-flash-latest";
+          defOpt.textContent = "gemini-flash-latest (auto-latest)";
+          els.modelSelect.appendChild(defOpt);
+          models.forEach(m => {
+            if (m === "gemini-flash-latest") return;
+            const opt = document.createElement("option");
+            opt.value = m;
+            opt.textContent = m;
+            els.modelSelect.appendChild(opt);
+          });
+          if ([...els.modelSelect.options].some(o => o.value === prev)) {
+            els.modelSelect.value = prev;
+          }
+        }
+      } catch (err) {
+        setStatus("Models err: " + err.message);
+      } finally {
+        els.btnLoadModels.textContent = "Load list";
+      }
     });
 
     els.btnCloseSettings.addEventListener("click", () => {
