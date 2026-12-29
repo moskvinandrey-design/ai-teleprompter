@@ -803,6 +803,34 @@ SPEAKING RULES (STRICT):
     });
 
     // Global key handler for Bluetooth remote
+    function handleRemoteInput(inputId, e) {
+      if (state.bindingTarget) {
+        if (e) e.preventDefault();
+        state.keys[state.bindingTarget] = inputId;
+        state.bindingTarget = null;
+        localStorage.setItem("tp_keys", JSON.stringify(state.keys));
+        applySettingsToUI();
+        return true;
+      }
+
+      if (els.settingsModal.classList.contains("open")) return false;
+
+      if (inputId === state.keys.recSend) {
+        if (e) e.preventDefault();
+        toggleRecAndSend();
+        return true;
+      } else if (inputId === state.keys.scrollUp) {
+        if (e) e.preventDefault();
+        scrollStep(-1);
+        return true;
+      } else if (inputId === state.keys.scrollDown) {
+        if (e) e.preventDefault();
+        scrollStep(1);
+        return true;
+      }
+      return false;
+    }
+
     window.addEventListener("keydown", (e) => {
       // Ignore keys when typing in inputs/textarea
       const tag = (e.target && e.target.tagName) || "";
@@ -810,29 +838,47 @@ SPEAKING RULES (STRICT):
 
       const keyName = e.key || e.code;
       els.lastKeyHint.textContent = `Last key pressed: "${keyName}" (code: ${e.code})`;
-
-      if (state.bindingTarget) {
-        e.preventDefault();
-        state.keys[state.bindingTarget] = keyName;
-        state.bindingTarget = null;
-        localStorage.setItem("tp_keys", JSON.stringify(state.keys));
-        applySettingsToUI();
-        return;
-      }
-
-      if (els.settingsModal.classList.contains("open")) return;
-
-      if (keyName === state.keys.recSend) {
-        e.preventDefault();
-        toggleRecAndSend();
-      } else if (keyName === state.keys.scrollUp) {
-        e.preventDefault();
-        scrollStep(-1);
-      } else if (keyName === state.keys.scrollDown) {
-        e.preventDefault();
-        scrollStep(1);
-      }
+      handleRemoteInput(keyName, e);
     });
+
+    // Gamepad API polling (for GAME mode on Bluetooth mini-remotes)
+    const gpPrev = {};
+    function pollGamepads() {
+      const pads = navigator.getGamepads ? navigator.getGamepads() : [];
+      for (let p = 0; p < pads.length; p++) {
+        const gp = pads[p];
+        if (!gp) continue;
+        // Check buttons
+        gp.buttons.forEach((btn, idx) => {
+          const id = `GP:Btn${idx}`;
+          const pressed = !!btn.pressed;
+          if (pressed && !gpPrev[id]) {
+            els.lastKeyHint.textContent = `Last key pressed: "${id}"`;
+            handleRemoteInput(id, null);
+          }
+          gpPrev[id] = pressed;
+        });
+        // Check primary axes (joystick)
+        gp.axes.forEach((val, idx) => {
+          const posId = `GP:Axis${idx}+`;
+          const negId = `GP:Axis${idx}-`;
+          const posPressed = val > 0.6;
+          const negPressed = val < -0.6;
+          if (posPressed && !gpPrev[posId]) {
+            els.lastKeyHint.textContent = `Last key pressed: "${posId}"`;
+            handleRemoteInput(posId, null);
+          }
+          if (negPressed && !gpPrev[negId]) {
+            els.lastKeyHint.textContent = `Last key pressed: "${negId}"`;
+            handleRemoteInput(negId, null);
+          }
+          gpPrev[posId] = posPressed;
+          gpPrev[negId] = negPressed;
+        });
+      }
+      requestAnimationFrame(pollGamepads);
+    }
+    requestAnimationFrame(pollGamepads);
 
     applySettingsToUI();
   </script>
