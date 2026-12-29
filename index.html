@@ -268,15 +268,15 @@
       <div class="scroll-box mirror-y" id="scrollBox">
         <p class="prompt-text" id="promptText">Hi! My name is Andrey Moskvin.
 I am ready for the interview.
-Press Button 1 to listen.</p>
+Press Rec / Send to start.</p>
       </div>
     </div>
 
     <div class="toolbar">
       <div class="toolbar-group">
-        <button id="btnListen">1. Listen</button>
-        <button id="btnSend" class="primary">2. Send</button>
-        <button id="btnScroll">3. Scroll ↓</button>
+        <button id="btnRecSend" class="primary">Rec / Send</button>
+        <button id="btnScrollUp">↑</button>
+        <button id="btnScrollDown">↓</button>
         <button id="btnTop">Top</button>
       </div>
 
@@ -334,19 +334,19 @@ Press Button 1 to listen.</p>
       <div class="field">
         <label>Bluetooth Remote Key Mapping (click "Bind", then press remote button)</label>
         <div class="key-row">
-          <span>1. Toggle Listen / Record</span>
-          <span class="key-pill" id="keyListenDisplay">ArrowUp</span>
-          <button type="button" data-bind="listen">Bind</button>
+          <span>Rec / Send (1st press: record, 2nd: send)</span>
+          <span class="key-pill" id="keyRecSendDisplay">Enter</span>
+          <button type="button" data-bind="recSend">Bind</button>
         </div>
         <div class="key-row">
-          <span>2. Send to AI</span>
-          <span class="key-pill" id="keySendDisplay">Enter</span>
-          <button type="button" data-bind="send">Bind</button>
+          <span>Scroll Up</span>
+          <span class="key-pill" id="keyScrollUpDisplay">ArrowUp</span>
+          <button type="button" data-bind="scrollUp">Bind</button>
         </div>
         <div class="key-row">
-          <span>3. Scroll Text</span>
-          <span class="key-pill" id="keyScrollDisplay">ArrowDown</span>
-          <button type="button" data-bind="scroll">Bind</button>
+          <span>Scroll Down</span>
+          <span class="key-pill" id="keyScrollDownDisplay">ArrowDown</span>
+          <button type="button" data-bind="scrollDown">Bind</button>
         </div>
         <div class="hint" id="lastKeyHint">Last key pressed: —</div>
       </div>
@@ -384,9 +384,9 @@ SPEAKING RULES (STRICT):
       promptText: document.getElementById("promptText"),
       statusBadge: document.getElementById("statusBadge"),
       transcriptBadge: document.getElementById("transcriptBadge"),
-      btnListen: document.getElementById("btnListen"),
-      btnSend: document.getElementById("btnSend"),
-      btnScroll: document.getElementById("btnScroll"),
+      btnRecSend: document.getElementById("btnRecSend"),
+      btnScrollUp: document.getElementById("btnScrollUp"),
+      btnScrollDown: document.getElementById("btnScrollDown"),
       btnTop: document.getElementById("btnTop"),
       btnMirror: document.getElementById("btnMirror"),
       btnFullscreen: document.getElementById("btnFullscreen"),
@@ -401,9 +401,9 @@ SPEAKING RULES (STRICT):
       fontSizeVal: document.getElementById("fontSizeVal"),
       systemPromptInput: document.getElementById("systemPromptInput"),
       btnResetPrompt: document.getElementById("btnResetPrompt"),
-      keyListenDisplay: document.getElementById("keyListenDisplay"),
-      keySendDisplay: document.getElementById("keySendDisplay"),
-      keyScrollDisplay: document.getElementById("keyScrollDisplay"),
+      keyRecSendDisplay: document.getElementById("keyRecSendDisplay"),
+      keyScrollUpDisplay: document.getElementById("keyScrollUpDisplay"),
+      keyScrollDownDisplay: document.getElementById("keyScrollDownDisplay"),
       lastKeyHint: document.getElementById("lastKeyHint")
     };
 
@@ -422,6 +422,13 @@ SPEAKING RULES (STRICT):
       localStorage.setItem("tp_prompt_ver", PROMPT_VERSION);
     }
 
+    const defaultKeys = { recSend: "Enter", scrollUp: "ArrowUp", scrollDown: "ArrowDown" };
+    let loadedKeys = defaultKeys;
+    try {
+      const parsed = JSON.parse(localStorage.getItem("tp_keys") || "{}");
+      if (parsed.recSend && parsed.scrollUp && parsed.scrollDown) loadedKeys = parsed;
+    } catch (_) {}
+
     const state = {
       mirrorIdx: Number(localStorage.getItem("tp_mirror_idx") || 0),
       apiKey: localStorage.getItem("tp_api_key") || "",
@@ -429,7 +436,7 @@ SPEAKING RULES (STRICT):
       voiceMode: localStorage.getItem("tp_voice_mode") || "audio",
       fontSize: Number(localStorage.getItem("tp_font_size") || 34),
       systemPrompt: localStorage.getItem("tp_system_prompt") || DEFAULT_SYSTEM_PROMPT,
-      keys: JSON.parse(localStorage.getItem("tp_keys") || '{"listen":"ArrowUp","send":"Enter","scroll":"ArrowDown"}'),
+      keys: loadedKeys,
       listening: false,
       bindingTarget: null,
       transcript: "",
@@ -454,9 +461,9 @@ SPEAKING RULES (STRICT):
       els.modelSelect.value = state.model;
       els.voiceModeSelect.value = state.voiceMode;
       els.systemPromptInput.value = state.systemPrompt;
-      els.keyListenDisplay.textContent = state.keys.listen;
-      els.keySendDisplay.textContent = state.keys.send;
-      els.keyScrollDisplay.textContent = state.keys.scroll;
+      els.keyRecSendDisplay.textContent = state.keys.recSend;
+      els.keyScrollUpDisplay.textContent = state.keys.scrollUp;
+      els.keyScrollDownDisplay.textContent = state.keys.scrollDown;
 
       MIRROR_MODES.forEach(m => els.scrollBox.classList.remove(m.id));
       const mode = MIRROR_MODES[state.mirrorIdx % MIRROR_MODES.length];
@@ -474,8 +481,8 @@ SPEAKING RULES (STRICT):
       els.scrollBox.scrollTop = 0;
     }
 
-    function scrollStep() {
-      const step = Math.max(80, Math.round(state.fontSize * 2.2));
+    function scrollStep(direction = 1) {
+      const step = Math.max(80, Math.round(state.fontSize * 2.2)) * direction;
       els.scrollBox.scrollBy({ top: step, behavior: "smooth" });
     }
 
@@ -517,8 +524,9 @@ SPEAKING RULES (STRICT):
 
       state.recognition = rec;
       state.listening = true;
-      els.btnListen.classList.add("recording");
-      els.btnListen.textContent = "1. Stop";
+      els.btnRecSend.classList.remove("primary");
+      els.btnRecSend.classList.add("recording");
+      els.btnRecSend.textContent = "Stop & Send";
       setStatus("Listening...", "listening");
       rec.start();
     }
@@ -529,8 +537,9 @@ SPEAKING RULES (STRICT):
         try { state.recognition.stop(); } catch (_) {}
         state.recognition = null;
       }
-      els.btnListen.classList.remove("recording");
-      els.btnListen.textContent = "1. Listen";
+      els.btnRecSend.classList.remove("recording");
+      els.btnRecSend.classList.add("primary");
+      els.btnRecSend.textContent = "Rec / Send";
       setStatus("Ready");
     }
 
@@ -548,8 +557,9 @@ SPEAKING RULES (STRICT):
         state.mediaRecorder = mr;
         mr.start();
         state.listening = true;
-        els.btnListen.classList.add("recording");
-        els.btnListen.textContent = "1. Stop";
+        els.btnRecSend.classList.remove("primary");
+        els.btnRecSend.classList.add("recording");
+        els.btnRecSend.textContent = "Stop & Send";
         els.transcriptBadge.textContent = "Recording audio...";
         setStatus("Recording...", "listening");
       } catch (err) {
@@ -569,8 +579,9 @@ SPEAKING RULES (STRICT):
           const mime = mr.mimeType || "audio/webm";
           const blob = new Blob(state.audioChunks, { type: mime });
           state.listening = false;
-          els.btnListen.classList.remove("recording");
-          els.btnListen.textContent = "1. Listen";
+          els.btnRecSend.classList.remove("recording");
+          els.btnRecSend.classList.add("primary");
+          els.btnRecSend.textContent = "Rec / Send";
           els.transcriptBadge.textContent = "Audio ready";
           resolve({ blob, mime });
         };
@@ -587,13 +598,9 @@ SPEAKING RULES (STRICT):
       });
     }
 
-    async function toggleListen() {
+    async function toggleRecAndSend() {
       if (state.listening) {
-        if (state.voiceMode === "speech") stopSpeechRecognition();
-        else {
-          await stopAudioRecording();
-          setStatus("Audio ready. Press 2 to send.");
-        }
+        await sendToAI();
       } else {
         if (state.voiceMode === "speech") startSpeechRecognition();
         else await startAudioRecording();
@@ -695,9 +702,9 @@ SPEAKING RULES (STRICT):
     }
 
     // --- Event Listeners ---
-    els.btnListen.addEventListener("click", toggleListen);
-    els.btnSend.addEventListener("click", sendToAI);
-    els.btnScroll.addEventListener("click", scrollStep);
+    els.btnRecSend.addEventListener("click", toggleRecAndSend);
+    els.btnScrollUp.addEventListener("click", () => scrollStep(-1));
+    els.btnScrollDown.addEventListener("click", () => scrollStep(1));
     els.btnTop.addEventListener("click", () => { els.scrollBox.scrollTop = 0; });
 
     els.btnMirror.addEventListener("click", () => {
@@ -815,15 +822,15 @@ SPEAKING RULES (STRICT):
 
       if (els.settingsModal.classList.contains("open")) return;
 
-      if (keyName === state.keys.listen) {
+      if (keyName === state.keys.recSend) {
         e.preventDefault();
-        toggleListen();
-      } else if (keyName === state.keys.send) {
+        toggleRecAndSend();
+      } else if (keyName === state.keys.scrollUp) {
         e.preventDefault();
-        sendToAI();
-      } else if (keyName === state.keys.scroll) {
+        scrollStep(-1);
+      } else if (keyName === state.keys.scrollDown) {
         e.preventDefault();
-        scrollStep();
+        scrollStep(1);
       }
     });
 
