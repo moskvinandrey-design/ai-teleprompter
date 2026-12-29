@@ -303,6 +303,7 @@ Press Button 1 to listen.</p>
         <div style="display:flex; gap:8px;">
           <select id="modelSelect">
             <option value="gemini-flash-latest">gemini-flash-latest (recommended, auto-latest)</option>
+            <option value="gemini-flash-lite-latest">gemini-flash-lite-latest (fastest, less load)</option>
             <option value="gemini-3.8-flash">gemini-3.8-flash</option>
           </select>
           <button type="button" id="btnLoadModels" style="white-space:nowrap;">Load list</button>
@@ -570,6 +571,7 @@ SPEAKING RULES (STRICT):
           state.listening = false;
           els.btnListen.classList.remove("recording");
           els.btnListen.textContent = "1. Listen";
+          els.transcriptBadge.textContent = "Audio ready";
           resolve({ blob, mime });
         };
         mr.stop();
@@ -636,8 +638,15 @@ SPEAKING RULES (STRICT):
       }
 
       setStatus("Thinking...", "thinking");
+      const fallbackModels = [
+        state.model,
+        "gemini-flash-lite-latest",
+        "gemini-flash-latest",
+        "gemini-3.8-flash",
+        "gemini-3.7-flash"
+      ].filter((v, i, a) => v && a.indexOf(v) === i);
+
       try {
-        const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(state.model)}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
         const recentHistory = state.history.slice(-8);
         const contents = [...recentHistory, { role: "user", parts }];
         const body = {
@@ -646,15 +655,28 @@ SPEAKING RULES (STRICT):
           generationConfig: { temperature: 0.4, maxOutputTokens: 180 }
         };
 
-        const res = await fetch(url, {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(body)
-        });
-        const data = await res.json();
-        if (!res.ok) {
-          throw new Error((data.error && data.error.message) || res.statusText);
+        let data = null;
+        let lastErr = null;
+        for (const modelId of fallbackModels) {
+          setStatus(`Thinking (${modelId})...`, "thinking");
+          const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(modelId)}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
+          const res = await fetch(url, {
+            method: "POST",
+            headers: { "Content-Type": "application/json" },
+            body: JSON.stringify(body)
+          });
+          const json = await res.json();
+          if (res.ok) {
+            data = json;
+            break;
+          }
+          const msg = (json.error && json.error.message) || res.statusText;
+          lastErr = new Error(msg);
+          const isTransient = res.status === 503 || res.status === 429 || /high demand|overloaded|no longer available/i.test(msg);
+          if (!isTransient) throw lastErr;
         }
+        if (!data) throw lastErr || new Error("All models busy");
+
         const reply = (data.candidates?.[0]?.content?.parts || [])
           .map(p => p.text || "")
           .join(" ")
@@ -665,6 +687,7 @@ SPEAKING RULES (STRICT):
         state.history.push({ role: "model", parts: [{ text: reply || "" }] });
 
         showAnswer(reply || "(Empty response)");
+        els.transcriptBadge.textContent = "Heard: —";
         setStatus("Done");
       } catch (err) {
         setStatus("API Error: " + err.message);
