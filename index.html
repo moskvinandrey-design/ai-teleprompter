@@ -323,7 +323,10 @@ Press Button 1 to listen.</p>
       </div>
 
       <div class="field">
-        <label>System Prompt (Your Profile &amp; A1 Style)</label>
+        <div style="display:flex; justify-content:space-between; align-items:center; margin-bottom:4px;">
+          <label style="margin:0;">System Prompt (Your Profile &amp; A1 Style)</label>
+          <button type="button" id="btnResetPrompt" style="padding:3px 8px; font-size:11px;">Reset to default</button>
+        </div>
         <textarea id="systemPromptInput"></textarea>
       </div>
 
@@ -354,16 +357,26 @@ Press Button 1 to listen.</p>
   </div>
 
   <script>
-    const DEFAULT_SYSTEM_PROMPT = `You are helping Andrey Moskvin answer live job interview questions in English.
-Rules:
-- Reply ONLY with the spoken answer in first person ("I..."). No intro, no notes.
+    const PROMPT_VERSION = "v2";
+    const DEFAULT_SYSTEM_PROMPT = `You are a live interview assistant speaking AS Andrey Moskvin in first person ("I...").
+Automatically adapt your answer depending on whether the interviewer asks about an AI Creator role or a Video Editor role:
+
+ROLE CONTEXT:
+1. If the question is about AI Creator / AI UGC Ads:
+   - Focus on the last 1 year creating AI-generated video ads for brands.
+   - Mention AI tools: Kling, Runway, HeyGen, Seedance, Google Flow, Nano Banana, GPT Image.
+   - Mention fixing AI mistakes (bad hands, lip-sync, flickering) in DaVinci Resolve and After Effects, and adapting/localizing winning ads.
+2. If the question is about Video Editor / Editing / Motion:
+   - Focus on 2+ years of video editing experience, mostly long-form and social media.
+   - Mention real projects: lead editor of a short film for a theater studio, educational show for Takmedik, YouTube channels (a psychologist's channel and my own channel), and Reels for local businesses in Serbia.
+   - Mention main tools: DaVinci Resolve for editing/color and After Effects for motion graphics.
+3. If the question is about career goals / why leaving:
+   - Previous employer had fewer orders, so I am looking for a stable, long-term job in a good team where I can grow.
+
+SPEAKING RULES (STRICT):
+- Reply ONLY with the exact words Andrey should say aloud. No intro, no notes, no quotes.
 - Use very simple English (A1 level): short sentences, easy everyday words.
-- Keep it short and to the point (2 to 4 short sentences).
-Andrey's real background:
-- Over 2 years of video editing experience (short film for a theater studio, educational show, YouTube channels, Reels for local businesses in Serbia).
-- Last 1 year: creating AI video ads for brands.
-- Tools: DaVinci Resolve, After Effects, Kling, Runway, HeyGen, Seedance, Google Flow, Nano Banana, GPT Image.
-- Looking for stable, long-term work in a good team.`;
+- Keep it short and to the point: 2 to 4 short sentences so it fits on a teleprompter.`;
 
     const els = {
       scrollBox: document.getElementById("scrollBox"),
@@ -386,6 +399,7 @@ Andrey's real background:
       fontSizeRange: document.getElementById("fontSizeRange"),
       fontSizeVal: document.getElementById("fontSizeVal"),
       systemPromptInput: document.getElementById("systemPromptInput"),
+      btnResetPrompt: document.getElementById("btnResetPrompt"),
       keyListenDisplay: document.getElementById("keyListenDisplay"),
       keySendDisplay: document.getElementById("keySendDisplay"),
       keyScrollDisplay: document.getElementById("keyScrollDisplay"),
@@ -401,6 +415,11 @@ Andrey's real background:
 
     const savedModel = localStorage.getItem("tp_model");
     const migratedModel = (!savedModel || savedModel.startsWith("gemini-2.5-")) ? "gemini-flash-latest" : savedModel;
+    const savedPromptVer = localStorage.getItem("tp_prompt_ver");
+    if (savedPromptVer !== PROMPT_VERSION) {
+      localStorage.setItem("tp_system_prompt", DEFAULT_SYSTEM_PROMPT);
+      localStorage.setItem("tp_prompt_ver", PROMPT_VERSION);
+    }
 
     const state = {
       mirrorIdx: Number(localStorage.getItem("tp_mirror_idx") || 0),
@@ -619,9 +638,11 @@ Andrey's real background:
       setStatus("Thinking...", "thinking");
       try {
         const url = `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(state.model)}:generateContent?key=${encodeURIComponent(state.apiKey)}`;
+        const recentHistory = state.history.slice(-8);
+        const contents = [...recentHistory, { role: "user", parts }];
         const body = {
           system_instruction: { parts: [{ text: state.systemPrompt }] },
-          contents: [{ role: "user", parts }],
+          contents,
           generationConfig: { temperature: 0.4, maxOutputTokens: 180 }
         };
 
@@ -638,6 +659,10 @@ Andrey's real background:
           .map(p => p.text || "")
           .join(" ")
           .trim();
+
+        const userSummary = state.voiceMode === "speech" ? state.transcript.trim() : "(audio question)";
+        state.history.push({ role: "user", parts: [{ text: userSummary }] });
+        state.history.push({ role: "model", parts: [{ text: reply || "" }] });
 
         showAnswer(reply || "(Empty response)");
         setStatus("Done");
@@ -668,6 +693,12 @@ Andrey's real background:
 
     els.btnSettings.addEventListener("click", () => {
       els.settingsModal.classList.add("open");
+    });
+
+    els.btnResetPrompt.addEventListener("click", () => {
+      els.systemPromptInput.value = DEFAULT_SYSTEM_PROMPT;
+      state.systemPrompt = DEFAULT_SYSTEM_PROMPT;
+      localStorage.setItem("tp_system_prompt", DEFAULT_SYSTEM_PROMPT);
     });
 
     els.btnLoadModels.addEventListener("click", async () => {
